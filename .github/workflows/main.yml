@@ -1,9 +1,9 @@
-name: Quran Reader APK
+
+name: Quran Reader APK Build
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,11 +11,10 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Project
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -29,44 +28,52 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android Licenses
+      - name: Locate Android SDK
         shell: bash
         run: |
-          yes | sdkmanager --licenses || true
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
 
-      - name: Install Android SDK Packages
+      - name: Accept SDK Licenses
+        shell: bash
         run: |
-          sdkmanager "platform-tools" \
+          yes | "$SDKMANAGER" --licenses || true
+
+      - name: Install Android Packages
+        run: |
+          "$SDKMANAGER" "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Find Android Project
+      - name: Extract Android Project
         shell: bash
         run: |
-          PROJECT_FILE=$(find . -maxdepth 5 -type f \
-            -name settings.gradle | head -n 1)
+          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Project ZIP not found"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/quran"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/quran"
 
+          PROJECT_FILE=$(find "$RUNNER_TEMP/quran" -name settings.gradle -type f | head -n 1)
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: settings.gradle not found"
+            echo "settings.gradle not found"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-          echo "Found project: $PROJECT_DIR"
+          echo "PROJECT_DIR=$(dirname "$PROJECT_FILE")" >> "$GITHUB_ENV"
 
       - name: Build APK
-        shell: bash
         run: |
-          cd "$PROJECT_DIR"
-          gradle --no-daemon clean assembleDebug
-
-      - name: Verify APK
-        run: |
-          test -f "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          gradle --no-daemon -p "$PROJECT_DIR" clean assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
